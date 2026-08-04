@@ -406,9 +406,9 @@ private:
   //int fPMeV[NP] = {793, 773, 761};
   int fPMeV[NP] = {740,637,475};
   TString fFile[3] = {
-    "data/SigmaPlusPiMinus.root",
-    "data/SigmaMinusPiPlus.root",
-    "data/Sigma0Pi0.root"
+    "../data/SigmaPlusPiMinus.root",
+    "../data/SigmaMinusPiPlus.root",
+    "../data/Sigma0Pi0.root"
   };
   TGraphErrors* fData[9]{};
   TGraph*       fModel[9]{};
