@@ -22,7 +22,7 @@ namespace {
 
 constexpr int kMaxOrder = 3;
 constexpr int kNData = 4;
-constexpr const char *kOutputPdf = "sigma1670_crosssection_multipdf.pdf";
+  constexpr const char *kOutputPdf = "production-fit.pdf";
 constexpr const char *kDataFile = "Sigma1670PlusPiMinus.root";
 
 struct DataSet {
@@ -242,7 +242,7 @@ void DrawSimultaneousOrderScan(
 
 } // namespace
 
-void sigma1670_crosssection() {
+void production_fit() {
   gStyle->SetOptStat(0);
   gStyle->SetOptFit(1111);
   gStyle->SetNdivisions(105, "XY");

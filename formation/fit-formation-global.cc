@@ -1,11 +1,5 @@
-// Fit_Sigma1670_Global6.C
-// - 모든 파라미터 글로벌(공유)
-// - 슬라이더/숫자 변경 시 3x3 전체 즉시 갱신
-// - TMInuit로 글로벌 χ² 피팅 버튼 제공
-// - 그래프 이름: dsdO_%dMeVc  (대문자 O)
-// - 파일: SigmaPlusPiMinus.root, SigmaMinusPiPlus.root, Sigma0Pi0.root
-
 #include <TROOT.h>
+#include <TAxis.h>
 #include <TCanvas.h>
 #include <TPad.h>
 #include <TGraph.h>
@@ -14,6 +8,8 @@
 #include <TString.h>
 #include <TMath.h>
 #include <TMinuit.h>
+#include <TDatime.h>
+#include <TPaveText.h>
 #include <TGClient.h>
 #include <TGFrame.h>
 #include <TGLabel.h>
@@ -22,6 +18,7 @@
 #include <TGSlider.h>   // TGHSlider
 #include <RQ_OBJECT.h>
 
+#include <algorithm>
 #include <map>
 #include <vector>
 #include <string>
@@ -30,7 +27,6 @@
 using std::vector;
 using std::string;
 
-// ---------- Legendre P0..P4 (일부 ROOT 빌드에 TMath::LegendreP가 없어서 직접 구현) ----------
 static inline double LegendreP(int L, double x){
   switch(L){
     case 0: return 1.0;
@@ -42,35 +38,34 @@ static inline double LegendreP(int L, double x){
   }
 }
 
-// ---------- 간단 D-wave BW (|BW|^2) ----------
 static inline double BW_Dwave_modsq(double s, double M, double G){
   const double dm = (M*M - s);
   const double w  = (M*G);
   return 1.0/(dm*dm + w*w);
 }
 
-// ---------- 전역(공유) 파라미터 ----------
 struct GPars{
-  double M    = 1.66;
-  double G    = 0.06;
-  double r    = 4.0;   // 현재 식에선 미사용(필요시 barrier에 투입)
+  // Initial values from the 57-distribution (all-momentum) global fit.
+  double M    = 1.68958;
+  double G    = 0.0766386;
+  double r    = 4.0;   // not used
 
-  // 짝수 L: |BW|^2 항 / 다항식 배경
-  double K10  = +0.10;   // A0의 |BW|^2 계수
-  double K12  = +0.03;   // A2의 |BW|^2 계수
-  double K14  =  0.00;   // A4의 |BW|^2 계수
+  //Even L
+  double K10  =  0.00217763;
+  double K12  =  0.000502017;
+  double K14  = -0.0000619395;
 
-  double B00  = +0.02;   // A0 배경 상수
-  double B01  =  0.00;   // A0 배경 (s-s0) 1차
+  double B00  =  0.0531824;
+  double B01  = -0.491873;
 
-  double C20  =  0.00;   // A2 배경 상수
-  double C21  =  0.00;   // A2 배경 (s-s0) 1차
+  double C20  =  0.171978;
+  double C21  =  0.0170723;
 
-  double D40  =  0.00;   // A4 배경 상수
+  double D40  = -0.0517161;
 
-  // 홀수 L: Re[BW] 항 (간섭)
-  double J1   =  0.00;   // A1 ∝ Re[BW]
-  double J3   =  0.00;   // A3 ∝ Re[BW]
+  //Odd L
+  double J1   = -0.0257521;   // A1 ∝ Re[BW]
+  double J3   = -0.0325621;   // A3 ∝ Re[BW]
 };
 
 // ---------- A0..A4 & dσ/dΩ ----------
@@ -105,26 +100,19 @@ public:
   {
     SetWindowName(title);
 
-    // 왼쪽 3x3 캔버스
     fC = new TCanvas("c3x3","3x3 snapshots",720,720);
     fC->Divide(3,3,0.001,0.001);
     for(int i=0;i<9;++i) fPads[i] = (TPad*)fC->cd(i+1);
 
-    // 오른쪽 패널
     TGVerticalFrame* right = new TGVerticalFrame(this, 410, 760);
     AddFrame(right, new TGLayoutHints(kLHintsRight|kLHintsExpandY));
 
-    // 버튼: Save / Fit
     {
       TGHorizontalFrame* b = new TGHorizontalFrame(right);
       right->AddFrame(b, new TGLayoutHints(kLHintsTop|kLHintsExpandX,2,2,4,4));
 
-      auto *save = new TGTextButton(b,"Save PDF (3x3)");
-      b->AddFrame(save,new TGLayoutHints(kLHintsLeft,2,2,2,2));
-      save->Connect("Clicked()","MyFitViewer",this,"OnSave()");
-
       auto *fit = new TGTextButton(b,"Fit (global)");
-      b->AddFrame(fit,new TGLayoutHints(kLHintsLeft,6,2,2,2));
+      b->AddFrame(fit,new TGLayoutHints(kLHintsLeft,2,2,2,2));
       fit->Connect("Clicked()","MyFitViewer",this,"OnFit()");
 
       auto *saveAll = new TGTextButton(b,"Save ALL (per channel)");
@@ -132,7 +120,7 @@ public:
       saveAll->Connect("Clicked()","MyFitViewer",this,"OnSaveAll()");
     }
 
-    // 글로벌 파라미터 UI (모두 공유)
+    //Global Parameter
     AddParam(right,"M [GeV]"     , PID_M   , fPar.M , 1.63,1.72, 3);
     AddParam(right,"Gamma [GeV]" , PID_G   , fPar.G , 0.01,0.2, 4);
     AddParam(right,"r [GeV^{-1}]", PID_r   , fPar.r , 0.5 ,8.0 ,  2);
@@ -158,17 +146,15 @@ public:
     AddParam(right,"J1 (A1 ReBW)",  PID_J1, fPar.J1,  -0.5,0.5, 3);
     AddParam(right,"J3 (A3 ReBW)",  PID_J3, fPar.J3,  -0.5,0.5, 3);
 
-    // 데이터 로드 (파일/그래프 이름 고정)
     LoadData();
 
-    // 첫 그림
     UpdateAll();
 
     MapSubwindows();
     Resize(GetDefaultSize());
     MapWindow();
 
-    gSelf = this; // 글로벌 χ²용
+    gSelf = this; 
   }
 
   ~MyFitViewer() override {
@@ -178,8 +164,6 @@ public:
   }
 
   // ---------------- slots ----------------
-  void OnSave(){ fC->Print("Recon_3x3.pdf"); }
-
   void OnNumChanged(){
     TGNumberEntry* src = (TGNumberEntry*)gTQSender;
     int id = fNum2ID[src];
@@ -197,7 +181,6 @@ public:
     UpdateAll();
   }
 
-  // 클릭 핸들러: 채널별 전체 모멘텀 PDF 저장
   void OnSaveAll(){
     static const char* tag[3] = {"Sigmap_pim","Sigmam_pip","Sigma0_pi0"};
 
@@ -208,19 +191,20 @@ public:
       TString pdf = Form("All_%s.pdf", tag[ic]);
       TCanvas c("c_save","",700,550);
 
-      // open
-      c.Print(pdf+"(");
+      c.Print(pdf+"[");
+      DrawCoverPage(ic, ps, c);
+      c.Print(pdf);
       for(size_t i=0;i<ps.size(); ++i){
 	DrawOnePage(ic, ps[i], c);
 	c.Print(pdf); // page append
       }
-      // close
       c.Print(pdf+"]");
-      ::Info("OnSaveAll","Saved %s (%zu pages)", pdf.Data(), ps.size());
+      ::Info("OnSaveAll","Saved %s (1 cover + %zu data pages)",
+             pdf.Data(), ps.size());
     }
   }
 
-  // 글로벌 피팅
+  // Global Fitting
   void OnFit(){
     const int NPAR = NParam;
     TMinuit mn(NPAR);
@@ -237,46 +221,68 @@ public:
       if(step<=0) step = 0.001;
       mn.DefineParameter(i, name, start, step, rng[i].first, rng[i].second);
     }
+    // r is not present in AL_model; leaving it free makes the covariance
+    // matrix singular without changing chi2.
+    mn.FixParameter(PID_r);
 
     // MIGRAD
     double arglist[2]; int ierflg=0;
-    arglist[0]=2000; arglist[1]=1.0;
+    arglist[0]=200000; arglist[1]=1.0;
     mn.mnexcm("MIGRAD",arglist,2,ierflg);
 
-    // 결과 읽어서 GUI/모형에 반영
+    double amin=0.0, edm=0.0, errdef=0.0;
+    int nvpar=0, nparx=0, istat=0;
+    mn.mnstat(amin,edm,errdef,nvpar,nparx,istat);
+    std::cout << "[GLOBAL FIT] data sets=" << fFitData.size()
+              << ", points=" << CountFitPoints()
+              << ", chi2=" << amin
+              << ", ndf=" << CountFitPoints()-nvpar
+              << ", Minuit covariance status=" << istat << std::endl;
+
     for(int i=0;i<NPAR;++i){
       double val,err,lo,hi;
       mn.GetParameter(i,val,err);
-      ApplyParam(i,val);                 // 내부 파라미터 갱신
-      fID2Num[i]->SetNumber(val);        // 숫자 갱신
+      ApplyParam(i,val);               
+      fID2Num[i]->SetNumber(val);      
       SetSliderFromValue(fID2Sld[i],val,fRange[i].first,fRange[i].second);
-      // (원하면 에러, 공분산 저장도 가능)
     }
     UpdateAll();
   }
 
   // ---------------- data & draw ----------------
   void LoadData(){
+    // Keep the 3x3 canvas as a compact preview. The global-fit container,
+    // fFitData, receives every dsdO_*MeVc graph found in all three files.
+    for(int k=0; k<NCHAN*NP; ++k) fModel[k] = new TGraph();
+
     for(int ic=0; ic<NCHAN; ++ic){
       TFile *fin = TFile::Open(fFile[ic], "READ");
       if(!fin || fin->IsZombie()){
         std::cerr << "[WARN] cannot open " << fFile[ic] << "\n";
         continue;
       }
-      for(int ip=0; ip<NP; ++ip){
-        const int idx = ic*NP + ip;
-        TString gname = Form("dsdO_%dMeVc", fPMeV[ip]);   // <-- 대문자 O
+      const auto momenta = ListMomentaInFile(fFile[ic]);
+      for(const int momentum : momenta){
+        TString gname = Form("dsdO_%dMeVc", momentum);
         TGraphErrors* gr = dynamic_cast<TGraphErrors*>(fin->Get(gname));
-        if(gr){
-          fData[idx]  = (TGraphErrors*)gr->Clone(Form("data_%d_%d",ic,ip));
-          fModel[idx] = new TGraph();
-        }else{
+        if(!gr){
           std::cerr << "[MISS] " << fFile[ic] << " : " << gname << "\n";
-          fData[idx]=nullptr; fModel[idx]=new TGraph();
+          continue;
+        }
+
+        auto *fitGraph = static_cast<TGraphErrors*>(
+          gr->Clone(Form("fit_data_ch%d_%dMeVc", ic, momentum)));
+        fFitData.push_back({ic, momentum, fitGraph});
+
+        for(int ip=0; ip<NP; ++ip){
+          if(momentum == fPMeV[ip]) fData[ic*NP + ip] = fitGraph;
         }
       }
       fin->Close(); delete fin;
     }
+    std::cout << "[LOAD] " << fFitData.size()
+              << " angular distributions (" << CountFitPoints()
+              << " points) loaded for the global fit" << std::endl;
   }
 
   double s_from_pMeV(int pMeV) const {
@@ -303,13 +309,14 @@ public:
           fData[k]->SetMarkerColor(kBlack);
           fData[k]->SetLineColor(kBlack);
           fData[k]->Draw("AP");
+          fData[k]->SetMinimum(0.0);
           fData[k]->GetXaxis()->SetTitle("cos#theta");
           fData[k]->GetYaxis()->SetTitle("d#sigma/d#Omega (mb/sr)");
           fData[k]->SetTitle(Form("%s  p=%d MeV/c",
             (ic==0?"Sigmap_pim":(ic==1?"Sigmam_pip":"Sigma0_pi0")), fPMeV[ip]));
         }
 
-        // 모델
+        // Model
         const int N=200;
         double s = s_from_pMeV(fPMeV[ip]);
         TGraph* gm = fModel[k]; gm->Set(N);
@@ -325,19 +332,14 @@ public:
     fC->Modified(); fC->Update();
   }
 
-  // =================== 글로벌 χ² (TMinuit FCN) ===================
+  // =================== Global χ² (TMinuit FCN) ===================
   static void FCN(Int_t&, Double_t*, Double_t &f, Double_t *par, Int_t){
-    // par[] -> 임시 GPars 만들기
     GPars P = UnpackPars(par);
 
     double chi2 = 0.0;
-    for(int ic=0; ic<NCHAN; ++ic){
-      for(int ip=0; ip<NP; ++ip){
-        int k = ic*NP+ip;
-        if(!gSelf->fData[k]) continue;
-
-        double s = gSelf->s_from_pMeV(gSelf->fPMeV[ip]);
-        auto *gr = gSelf->fData[k];
+    for(const auto &dataset : gSelf->fFitData){
+        double s = gSelf->s_from_pMeV(dataset.momentumMeV);
+        auto *gr = dataset.graph;
         int n = gr->GetN();
         for(int i=0;i<n;++i){
           double x,y; gr->GetPoint(i,x,y);
@@ -347,12 +349,10 @@ public:
           double r   = (y - yth)/ey;
           chi2 += r*r;
         }
-      }
     }
     f = chi2;
   }
 
-  // --------------- 파라미터 포장/해제, 이름 ---------------
   enum ParamID {
     PID_M=0, PID_G,  PID_r,
     PID_K10,PID_K12,PID_K14,
@@ -398,7 +398,12 @@ public:
   }
 
 private:
-  // ============ UI & 상태 ============
+  struct FitDataSet {
+    int channel;
+    int momentumMeV;
+    TGraphErrors *graph;
+  };
+
   TCanvas* fC=nullptr; TPad* fPads[9]{};
   static constexpr int NCHAN=3;
   static constexpr int NP=3;
@@ -412,19 +417,91 @@ private:
   };
   TGraphErrors* fData[9]{};
   TGraph*       fModel[9]{};
+  std::vector<FitDataSet> fFitData;
   GPars         fPar;
 
-  // 위젯 매핑
   std::map<TGNumberEntry*, int> fNum2ID;
   std::map<TGHSlider*,    int> fSld2ID;
   std::map<int, TGNumberEntry*> fID2Num;
   std::map<int, TGHSlider*>     fID2Sld;
   std::map<int, std::pair<double,double>> fRange;
 
-  // 전역 인스턴스 (TMInuit FCN 접근용)
   static MyFitViewer* gSelf;
 
-  // ---------- UI 유틸 ----------
+  int CountFitPoints() const {
+    int count = 0;
+    for(const auto &dataset : fFitData)
+      if(dataset.graph) count += dataset.graph->GetN();
+    return count;
+  }
+
+  double CurrentChi2() const {
+    double chi2 = 0.0;
+    for(const auto &dataset : fFitData){
+      const double s = s_from_pMeV(dataset.momentumMeV);
+      for(int i=0; i<dataset.graph->GetN(); ++i){
+        double x=0.0, y=0.0;
+        dataset.graph->GetPoint(i,x,y);
+        double ey = dataset.graph->GetErrorY(i);
+        if(ey<=0.0) ey=0.02;
+        const double pull = (y-dsdO_model(fPar,s,x))/ey;
+        chi2 += pull*pull;
+      }
+    }
+    return chi2;
+  }
+
+  void DrawCoverPage(int channel, const std::vector<int> &momenta, TCanvas &c)
+  {
+    static const char* channelName[3] = {
+      "#Sigma^{+}#pi^{-}", "#Sigma^{-}#pi^{+}", "#Sigma^{0}#pi^{0}"
+    };
+
+    c.Clear();
+    c.cd();
+    auto *text = new TPaveText(0.07,0.06,0.93,0.94,"NDC");
+    text->SetFillColor(kWhite);
+    text->SetBorderSize(0);
+    text->SetTextAlign(12);
+    text->SetTextFont(42);
+    text->SetTextSize(0.026);
+
+    TDatime now;
+    text->AddText("#Sigma(1670) formation global-fit report");
+    text->AddText(Form("Generated: %s",now.AsSQLString()));
+    text->AddText(Form("Channel: K^{-}p #rightarrow %s",channelName[channel]));
+    text->AddText(Form("Input file: %s",fFile[channel].Data()));
+
+    TString momentumLine = "Momentum pages [MeV/c]: ";
+    for(size_t i=0;i<momenta.size();++i){
+      momentumLine += Form("%d",momenta[i]);
+      if(i+1<momenta.size()) momentumLine += ", ";
+      if((i+1)%10==0 && i+1<momenta.size()){
+        text->AddText(momentumLine);
+        momentumLine = "                              ";
+      }
+    }
+    text->AddText(momentumLine);
+    text->AddText(Form("Global-fit sample: %zu distributions, %d points, 3 charge channels",
+                       fFitData.size(),CountFitPoints()));
+    text->AddText(Form("Current global #chi^{2}/ndf: %.2f/%d",
+                       CurrentChi2(),CountFitPoints()-(NParam-1)));
+    text->AddText("Model: d#sigma/d#Omega = #Sigma_{L=0}^{4} A_{L}(s)P_{L}(cos#theta)");
+    text->AddText("Parameters at save time:");
+    text->AddText(Form("M = %.7g GeV,   #Gamma = %.7g GeV,   r = %.7g GeV^{-1} (fixed/unused)",
+                       fPar.M,fPar.G,fPar.r));
+    text->AddText(Form("K10 = %.7g,   K12 = %.7g,   K14 = %.7g",
+                       fPar.K10,fPar.K12,fPar.K14));
+    text->AddText(Form("B00 = %.7g,   B01 = %.7g",
+                       fPar.B00,fPar.B01));
+    text->AddText(Form("C20 = %.7g,   C21 = %.7g,   D40 = %.7g",
+                       fPar.C20,fPar.C21,fPar.D40));
+    text->AddText(Form("J1 = %.7g,   J3 = %.7g",fPar.J1,fPar.J3));
+    text->Draw();
+    c.Modified();
+    c.Update();
+  }
+
   void AddParam(TGVerticalFrame* parent, const char* label, int id,
                 double init, double lo, double hi, int prec=3)
   {
@@ -504,7 +581,6 @@ private:
   {
     c.Clear(); c.cd();
 
-    // ▼ 페이지를 새로 그릴 때마다 이전에 만든 모델 그래프 제거
     ClearKeep();
 
     TFile f(fFile[ic], "READ");
@@ -516,15 +592,15 @@ private:
     gr->SetMarkerSize(1.1);
     gr->SetLineColor(kBlack);
     gr->Draw("AP");
+    gr->SetMinimum(0.0);
     gr->GetXaxis()->SetTitle("cos#theta");
     gr->GetYaxis()->SetTitle("d#sigma/d#Omega (mb/sr)");
     gr->SetTitle(Form("%s  p=%d MeV/c",
 		      (ic==0?"Sigmap_pim":(ic==1?"Sigmam_pip":"Sigma0_pi0")), pMeV));
 
-    // --- 모델 곡선: 힙에 생성 + 컨테이너에 저장해서 수명 유지
     const int N=200;
     auto *gm = new TGraph(N);
-    fKeep.push_back(gm);           // 수명 유지
+    fKeep.push_back(gm);       
     gm->SetLineColor(kRed+1);
     gm->SetLineWidth(2);
 
@@ -542,10 +618,8 @@ private:
 };
 
 
-// 정적 포인터 초기화
 MyFitViewer* MyFitViewer::gSelf = nullptr;
 
-// 엔트리
 void fit_formation_global(){
   new MyFitViewer("Global fit viewer");
 }
