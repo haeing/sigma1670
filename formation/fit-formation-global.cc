@@ -10,6 +10,12 @@
 #include <TMinuit.h>
 #include <TDatime.h>
 #include <TPaveText.h>
+#include <TH2D.h>
+#include <TMarker.h>
+#include <TLatex.h>
+#include <TDecompSVD.h>
+#include <TMatrixD.h>
+#include <TVectorD.h>
 #include <TGClient.h>
 #include <TGFrame.h>
 #include <TGLabel.h>
@@ -114,6 +120,10 @@ public:
       auto *fit = new TGTextButton(b,"Fit (global)");
       b->AddFrame(fit,new TGLayoutHints(kLHintsLeft,2,2,2,2));
       fit->Connect("Clicked()","MyFitViewer",this,"OnFit()");
+
+      auto *scan = new TGTextButton(b,"Scan M-G");
+      b->AddFrame(scan,new TGLayoutHints(kLHintsLeft,6,2,2,2));
+      scan->Connect("Clicked()","MyFitViewer",this,"OnScanMG()");
 
       auto *saveAll = new TGTextButton(b,"Save ALL (per channel)");
       b->AddFrame(saveAll,new TGLayoutHints(kLHintsLeft,6,2,2,2));
@@ -247,6 +257,92 @@ public:
       SetSliderFromValue(fID2Sld[i],val,fRange[i].first,fRange[i].second);
     }
     UpdateAll();
+  }
+
+  // Profile chi2 scan: M and Gamma are placed on a grid, while all ten
+  // parameters that enter the model linearly are solved by weighted SVD at
+  // every grid point. This exposes competing minima without start-value bias.
+  void OnScanMG(){
+    constexpr int nM = 61;
+    constexpr int nG = 61;
+    const double mMin=fRange[PID_M].first, mMax=fRange[PID_M].second;
+    const double gMin=fRange[PID_G].first, gMax=fRange[PID_G].second;
+
+    auto *chi2Map = new TH2D("h_chi2_M_G",
+      "Profile #chi^{2};M [GeV];#Gamma [GeV]",
+      nM,mMin,mMax,nG,gMin,gMax);
+    chi2Map->SetDirectory(nullptr);
+
+    double bestChi2=1.0e300, bestM=0.0, bestG=0.0;
+    std::vector<double> bestLinear;
+    for(int iM=1;iM<=nM;++iM){
+      const double mass=chi2Map->GetXaxis()->GetBinCenter(iM);
+      for(int iG=1;iG<=nG;++iG){
+        const double width=chi2Map->GetYaxis()->GetBinCenter(iG);
+        std::vector<double> linear;
+        const double chi2=ProfileChi2(mass,width,&linear);
+        chi2Map->SetBinContent(iM,iG,chi2);
+        if(chi2<bestChi2){
+          bestChi2=chi2; bestM=mass; bestG=width;
+          bestLinear=linear;
+        }
+      }
+      if(iM==1 || iM%10==0 || iM==nM)
+        std::cout << "[M-G SCAN] row " << iM << "/" << nM << std::endl;
+    }
+
+    auto *deltaMap=static_cast<TH2D*>(chi2Map->Clone("h_delta_chi2_M_G"));
+    deltaMap->SetDirectory(nullptr);
+    deltaMap->SetTitle("Profile #Delta#chi^{2};M [GeV];#Gamma [GeV]");
+    for(int ix=1;ix<=nM;++ix)
+      for(int iy=1;iy<=nG;++iy)
+        deltaMap->SetBinContent(ix,iy,chi2Map->GetBinContent(ix,iy)-bestChi2);
+
+    TCanvas canvas("c_chi2_M_G","M-G profile scan",1200,520);
+    canvas.Divide(2,1);
+    canvas.cd(1);
+    gPad->SetRightMargin(0.16);
+    chi2Map->Draw("COLZ");
+    TMarker bestMarker1(bestM,bestG,29);
+    bestMarker1.SetMarkerColor(kMagenta+2);
+    bestMarker1.SetMarkerSize(2.0);
+    bestMarker1.Draw("SAME");
+    TLatex label;
+    label.SetNDC(); label.SetTextSize(0.035);
+    label.DrawLatex(0.13,0.94,Form("minimum: #chi^{2}=%.2f, M=%.5f, #Gamma=%.5f",
+                                  bestChi2,bestM,bestG));
+
+    canvas.cd(2);
+    gPad->SetRightMargin(0.16);
+    deltaMap->SetMaximum(15.0);
+    deltaMap->Draw("COLZ");
+    const double levels[] = {2.30,6.18,11.83};
+    auto *contours=static_cast<TH2D*>(deltaMap->Clone("h_delta_chi2_contours"));
+    contours->SetDirectory(nullptr);
+    contours->SetContour(3,levels);
+    contours->SetLineColor(kBlack);
+    contours->SetLineWidth(2);
+    contours->Draw("CONT3 SAME");
+    TMarker bestMarker2(bestM,bestG,29);
+    bestMarker2.SetMarkerColor(kMagenta+2);
+    bestMarker2.SetMarkerSize(2.0);
+    bestMarker2.Draw("SAME");
+    label.DrawLatex(0.13,0.94,"Contours: 68.3%, 95.4%, 99.7% CL (2 parameters)");
+    canvas.Print("Formation_Chi2_M_G.pdf");
+
+    TFile output("Formation_Chi2_M_G.root","RECREATE");
+    chi2Map->Write();
+    deltaMap->Write();
+    contours->Write();
+    output.Close();
+
+    std::cout << "[M-G SCAN] best grid point: chi2=" << bestChi2
+              << ", M=" << bestM << " GeV, Gamma=" << bestG << " GeV\n";
+    PrintProfileParameters(bestLinear);
+    std::cout << "[M-G SCAN] wrote Formation_Chi2_M_G.pdf and .root" << std::endl;
+    delete contours;
+    delete deltaMap;
+    delete chi2Map;
   }
 
   // ---------------- data & draw ----------------
@@ -449,6 +545,92 @@ private:
       }
     }
     return chi2;
+  }
+
+  double ProfileChi2(double mass, double width,
+                     std::vector<double> *coefficients=nullptr) const
+  {
+    constexpr int nLinear=10;
+    TMatrixD normal(nLinear,nLinear);
+    TVectorD rhs(nLinear);
+    double yWy=0.0;
+    const double s0=1.67*1.67;
+
+    for(const auto &dataset : fFitData){
+      const double s=s_from_pMeV(dataset.momentumMeV);
+      const double dm=mass*mass-s;
+      const double denominator=dm*dm+(mass*width)*(mass*width);
+      const double bw2=1.0/denominator;
+      const double reBW=dm/denominator;
+      for(int i=0;i<dataset.graph->GetN();++i){
+        double x=0.0,y=0.0;
+        dataset.graph->GetPoint(i,x,y);
+        double ey=dataset.graph->GetErrorY(i);
+        if(ey<=0.0) ey=0.02;
+        const double p0=LegendreP(0,x), p1=LegendreP(1,x);
+        const double p2=LegendreP(2,x), p3=LegendreP(3,x);
+        const double p4=LegendreP(4,x);
+        // Column order follows K10,K12,K14,B00,B01,C20,C21,D40,J1,J3.
+        const double basis[nLinear] = {
+          bw2*p0/ey, bw2*p2/ey, bw2*p4/ey,
+          p0/ey, (s-s0)*p0/ey, p2/ey, (s-s0)*p2/ey, p4/ey,
+          reBW*p1/ey, reBW*p3/ey
+        };
+        const double weightedY=y/ey;
+        yWy+=weightedY*weightedY;
+        for(int j=0;j<nLinear;++j){
+          rhs(j)+=basis[j]*weightedY;
+          for(int k=0;k<=j;++k) normal(j,k)+=basis[j]*basis[k];
+        }
+      }
+    }
+
+    for(int j=0;j<nLinear;++j)
+      for(int k=0;k<j;++k) normal(k,j)=normal(j,k);
+
+    // Scale the normal equations to a correlation-like matrix before SVD.
+    // This is important because the BW^2 and polynomial columns have very
+    // different magnitudes.
+    double scale[nLinear];
+    TMatrixD scaledNormal(nLinear,nLinear);
+    TVectorD scaledRhs(nLinear);
+    for(int j=0;j<nLinear;++j) scale[j]=std::sqrt(normal(j,j));
+    for(int j=0;j<nLinear;++j){
+      if(!(scale[j]>0.0)) return 1.0e300;
+      scaledRhs(j)=rhs(j)/scale[j];
+      for(int k=0;k<nLinear;++k)
+        scaledNormal(j,k)=normal(j,k)/(scale[j]*scale[k]);
+    }
+
+    TDecompSVD decomposition(scaledNormal);
+    Bool_t ok=kFALSE;
+    const TVectorD scaledSolution=decomposition.Solve(scaledRhs,ok);
+    if(!ok) return 1.0e300;
+
+    TVectorD solution(nLinear);
+    for(int j=0;j<nLinear;++j) solution(j)=scaledSolution(j)/scale[j];
+
+    double chi2=yWy;
+    for(int j=0;j<nLinear;++j){
+      chi2-=2.0*solution(j)*rhs(j);
+      for(int k=0;k<nLinear;++k)
+        chi2+=solution(j)*normal(j,k)*solution(k);
+    }
+    if(coefficients){
+      coefficients->resize(nLinear);
+      for(int i=0;i<nLinear;++i) (*coefficients)[i]=solution(i);
+    }
+    return chi2;
+  }
+
+  void PrintProfileParameters(const std::vector<double> &p) const
+  {
+    if(p.size()!=10) return;
+    const char *names[] = {"K10","K12","K14","B00","B01",
+                           "C20","C21","D40","J1","J3"};
+    std::cout << "[M-G SCAN] profiled linear parameters:";
+    for(int i=0;i<10;++i) std::cout << " " << names[i] << "=" << p[i];
+    std::cout << std::endl;
   }
 
   void DrawCoverPage(int channel, const std::vector<int> &momenta, TCanvas &c)
