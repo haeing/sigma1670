@@ -1,291 +1,338 @@
+// Simultaneous Legendre-order analysis of Timmermans production-angle data.
+// Run from production/:
+//   root -l -b -q -e '.L production-fit.cc+' -e 'production_fit();'
+
 #include <Math/Factory.h>
 #include <Math/Functor.h>
 #include <Math/Minimizer.h>
-
 #include <TCanvas.h>
+#include <TDatime.h>
 #include <TFile.h>
-#include <TF1.h>
+#include <TGraph.h>
 #include <TGraphErrors.h>
-#include <TLatex.h>
 #include <TLegend.h>
+#include <TNamed.h>
+#include <TParameter.h>
+#include <TPaveText.h>
+#include <TString.h>
 #include <TStyle.h>
 #include <TSystem.h>
 
 #include <algorithm>
 #include <cmath>
+#include <fstream>
+#include <iomanip>
 #include <iostream>
+#include <limits>
 #include <memory>
+#include <random>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
-namespace {
+namespace ProductionLegendre {
 
-constexpr int kMaxOrder = 3;
-constexpr int kNData = 4;
-  constexpr const char *kOutputPdf = "production-fit.pdf";
-constexpr const char *kDataFile = "Sigma1670PlusPiMinus.root";
+constexpr int kNData=4;
+constexpr int kMaxOrder=3;
+constexpr const char *kDataFile="Sigma1670PlusPiMinus.root";
+constexpr const char *kOutputPdf="production-fit.pdf";
+constexpr const char *kOutputRoot="production-fit.root";
+
+enum DecayMode { Lambda1405Pi=0, SigmaPi=1 };
+enum class Sharing { AllChannels, ByDecayMode };
 
 struct DataSet {
   const char *key;
-  double yMax;
+  const char *label;
+  DecayMode mode;
+  std::unique_ptr<TGraphErrors> graph;
 };
 
-double P(int order, double x) {
-  if (order == 0) return 1.0;
-  if (order == 1) return x;
-  double pnm2 = 1.0;
-  double pnm1 = x;
-  for (int n = 2; n <= order; ++n) {
-    const double pn = ((2.0*n - 1.0)*x*pnm1 - (n - 1.0)*pnm2) / n;
-    pnm2 = pnm1;
-    pnm1 = pn;
+struct FormationInput {
+  bool loaded=false;
+  TString source="not found";
+  double mass=1.67660, massError=0.00231;
+  double width=0.05221, widthError=0.00549;
+};
+
+struct FitResult {
+  Sharing sharing=Sharing::AllChannels;
+  int order=0;
+  bool ok=false;
+  int status=-1;
+  double chi2=std::numeric_limits<double>::infinity();
+  int ndf=0;
+  std::vector<double> parameter;
+  std::vector<double> error;
+};
+
+const char *SharingName(Sharing sharing) {
+  return sharing==Sharing::AllChannels ? "all-channel common shape"
+                                       : "decay-mode shapes";
+}
+
+TString FindFile(const std::vector<TString> &paths) {
+  for(const auto &path:paths) if(!gSystem->AccessPathName(path)) return path;
+  return "";
+}
+
+FormationInput LoadFormationInput() {
+  FormationInput result;
+  const TString path=FindFile({"../formation/Formation_Amplitude_Fit.root",
+                               "formation/Formation_Amplitude_Fit.root"});
+  if(path.IsNull()) return result;
+  TFile input(path,"READ"); if(input.IsZombie()) return result;
+  auto read=[&](const char *name,double fallback) {
+    auto *value=dynamic_cast<TParameter<double>*>(input.Get(name));
+    return value?value->GetVal():fallback;
+  };
+  result.mass=read("M",result.mass); result.massError=read("M_error",result.massError);
+  result.width=read("Gamma",result.width); result.widthError=read("Gamma_error",result.widthError);
+  result.loaded=true; result.source=path; return result;
+}
+
+std::vector<DataSet> LoadData() {
+  const TString path=FindFile({Form("../data/%s",kDataFile),Form("data/%s",kDataFile)});
+  if(path.IsNull()) throw std::runtime_error("cannot find production ROOT data");
+  TFile input(path,"READ");
+  struct Def { const char *key; const char *label; DecayMode mode; };
+  const Def definitions[kNData]={
+    {"A","#Lambda(1405)#pi: #Sigma^{+}#pi^{-}#pi^{+}#pi^{-}",Lambda1405Pi},
+    {"B","#Sigma#pi: #Sigma^{0}#pi^{+}#pi^{-}",SigmaPi},
+    {"C","#Lambda(1405)#pi: #Sigma^{-}#pi^{+}#pi^{+}#pi^{-}",Lambda1405Pi},
+    {"D","#Sigma#pi: #Sigma^{+}#pi^{0}#pi^{-}",SigmaPi}
+  };
+  std::vector<DataSet> data;
+  for(const auto &definition:definitions) {
+    auto *source=dynamic_cast<TGraphErrors*>(input.Get(Form("crosssection_%s",definition.key)));
+    if(!source) throw std::runtime_error(Form("missing crosssection_%s",definition.key));
+    DataSet set{definition.key,definition.label,definition.mode,nullptr};
+    set.graph.reset(static_cast<TGraphErrors*>(source->Clone(Form("data_%s",definition.key))));
+    data.push_back(std::move(set));
   }
-  return pnm1;
+  return data;
 }
 
-double Legendre0(double *x, double *a) { return a[0]*P(0, x[0]); }
-double Legendre1(double *x, double *a) { return Legendre0(x,a) + a[1]*P(1,x[0]); }
-double Legendre2(double *x, double *a) { return Legendre1(x,a) + a[2]*P(2,x[0]); }
-double Legendre3(double *x, double *a) { return Legendre2(x,a) + a[3]*P(3,x[0]); }
-
-using FitFunction = double (*)(double *, double *);
-const FitFunction kFitFunctions[] = {Legendre0, Legendre1, Legendre2, Legendre3};
-
-TString FindDataFile() {
-  const TString candidates[] = {Form("data/%s", kDataFile),
-                                Form("../data/%s", kDataFile)};
-  for (const auto &path : candidates)
-    if (!gSystem->AccessPathName(path)) return path;
-  throw std::runtime_error(Form("cannot find data/%s", kDataFile));
-}
-
-void StyleGraph(TGraphErrors &graph, double yMax) {
-  graph.SetMarkerStyle(20);
-  graph.SetMarkerSize(0.75);
-  graph.SetMarkerColor(kBlue + 1);
-  graph.SetLineColor(kBlue + 1);
-  graph.GetXaxis()->SetLimits(-1.0, 1.0);
-  graph.SetMinimum(0.0);
-  graph.SetMaximum(yMax);
-  graph.GetXaxis()->CenterTitle();
-  graph.GetYaxis()->CenterTitle();
-}
-
-TF1 *MakeLegendre(const TString &name, int order) {
-  auto *fit = new TF1(name, kFitFunctions[order], -1.0, 1.0, order + 1);
-  const char *names[] = {"a_{0}", "a_{1}", "a_{2}", "a_{3}"};
-  for (int l = 0; l <= order; ++l) fit->SetParName(l, names[l]);
-  fit->SetLineColor(kRed + 1);
-  fit->SetLineWidth(2);
-  return fit;
-}
-
-void DrawIndividualOrderScan(const DataSet &data, const TGraphErrors &source,
-                             TCanvas &canvas) {
-  canvas.Clear();
-  std::cout << "\nIndividual fits, dataset " << data.key << std::endl;
-
-  auto *graph = static_cast<TGraphErrors *>(
-    source.Clone(Form("individual_%s", data.key)));
-  graph->SetTitle(Form("Dataset %s: Legendre-order comparison;cos#theta;Weighted Events / 0.02",
-                       data.key));
-  StyleGraph(*graph, data.yMax);
-  graph->Draw("AP");
-
-  auto *legend = new TLegend(0.13, 0.61, 0.48, 0.88);
-  legend->SetBorderSize(0);
-  legend->SetFillStyle(0);
-  legend->AddEntry(graph, "data", "pe");
-  const int colors[] = {kGray + 2, kGreen + 2, kOrange + 7, kRed + 1};
-  const int styles[] = {2, 7, 9, 1};
-
-  for (int order = 0; order <= kMaxOrder; ++order) {
-    auto *fit = MakeLegendre(Form("fit_%s_P%d", data.key, order), order);
-    fit->SetLineColor(colors[order]);
-    fit->SetLineStyle(styles[order]);
-    graph->Fit(fit, "RQEX0N");
-    fit->Draw("SAME");
-    legend->AddEntry(fit, Form("P_{0}...P_{%d}  (#chi^{2}/ndf=%.1f/%d)",
-                               order, fit->GetChisquare(), fit->GetNDF()), "l");
-    std::cout << "  through a" << order << ": chi2/ndf = "
-              << fit->GetChisquare() << "/" << fit->GetNDF();
-    for (int l = 0; l <= order; ++l)
-      std::cout << "  a" << l << "=" << fit->GetParameter(l);
-    std::cout << std::endl;
+double Legendre(int order,double x) {
+  if(order==0) return 1.0;
+  if(order==1) return x;
+  double previous2=1.0,previous1=x;
+  for(int n=2;n<=order;++n) {
+    const double current=((2.0*n-1.0)*x*previous1-(n-1.0)*previous2)/n;
+    previous2=previous1; previous1=current;
   }
-  legend->Draw();
-  canvas.Modified();
-  canvas.Update();
+  return previous1;
 }
 
-// Simultaneous-fit hypothesis:
-//   y_i(x) = N_i [P0(x) + r1 P1(x) + ... + rL PL(x)].
-// Each final state i has its own positive normalization N_i, while the
-// dimensionless shape ratios r_l = a_l/a_0 are common to all channels.
-class SimultaneousChi2 {
+int NParameters(Sharing sharing,int order) {
+  return kNData+(sharing==Sharing::AllChannels?order:2*order);
+}
+
+int RatioIndex(Sharing sharing,int order,DecayMode mode,int ell) {
+  if(sharing==Sharing::AllChannels) return kNData+ell-1;
+  return kNData+static_cast<int>(mode)*order+ell-1;
+}
+
+TString ParameterName(Sharing sharing,int order,int id) {
+  if(id<kNData) return Form("logN_%c",'A'+id);
+  if(sharing==Sharing::AllChannels) return Form("r%d_common",id-kNData+1);
+  const int relative=id-kNData;
+  const int mode=relative/order,ell=relative%order+1;
+  return Form("r%d_%s",ell,mode==Lambda1405Pi?"Lambda1405Pi":"SigmaPi");
+}
+
+double Shape(double x,DecayMode mode,const FitResult &fit) {
+  double shape=1.0;
+  for(int ell=1;ell<=fit.order;++ell)
+    shape+=fit.parameter[RatioIndex(fit.sharing,fit.order,mode,ell)]*Legendre(ell,x);
+  return shape;
+}
+
+double Prediction(const DataSet &set,int id,double x,const FitResult &fit) {
+  return std::exp(fit.parameter[id])*Shape(x,set.mode,fit);
+}
+
+class Objective {
 public:
-  SimultaneousChi2(const std::vector<TGraphErrors *> &graphs, int order)
-    : graphs_(graphs), order_(order) {}
-
-  unsigned NPar() const { return kNData + order_; }
-
-  double operator()(const double *par) const {
-    double chi2 = 0.0;
-    for (int id = 0; id < kNData; ++id) {
-      const double norm = std::exp(par[id]);
-      for (int ip = 0; ip < graphs_[id]->GetN(); ++ip) {
-        double x = 0.0, y = 0.0;
-        graphs_[id]->GetPoint(ip, x, y);
-        double shape = 1.0;
-        for (int l = 1; l <= order_; ++l)
-          shape += par[kNData + l - 1] * P(l, x);
-        const double ey = graphs_[id]->GetErrorY(ip);
-        if (ey > 0.0) {
-          const double pull = (y - norm*shape) / ey;
-          chi2 += pull*pull;
-        }
+  Objective(const std::vector<DataSet> &data,Sharing sharing,int order)
+    : data_(data),sharing_(sharing),order_(order) {}
+  double operator()(const double *p) const {
+    double chi2=0.0;
+    for(int id=0;id<kNData;++id) {
+      const auto &graph=*data_[id].graph;
+      for(int point=0;point<graph.GetN();++point) {
+        double x=0.0,y=0.0; graph.GetPoint(point,x,y);
+        const double ey=graph.GetErrorY(point); if(!(ey>0.0)) continue;
+        double shape=1.0;
+        for(int ell=1;ell<=order_;++ell)
+          shape+=p[RatioIndex(sharing_,order_,data_[id].mode,ell)]*Legendre(ell,x);
+        const double pull=(y-std::exp(p[id])*shape)/ey; chi2+=pull*pull;
       }
     }
     return chi2;
   }
-
 private:
-  const std::vector<TGraphErrors *> &graphs_;
-  int order_;
+  const std::vector<DataSet> &data_; Sharing sharing_; int order_;
 };
 
-struct SimultaneousResult {
-  bool ok = false;
-  double chi2 = 0.0;
-  int ndf = 0;
-  std::vector<double> norm;
-  std::vector<double> ratio;
-};
-
-SimultaneousResult FitSimultaneously(const std::vector<TGraphErrors *> &graphs,
-                                    int order) {
-  SimultaneousChi2 objective(graphs, order);
-  ROOT::Math::Functor function(objective, objective.NPar());
-  std::unique_ptr<ROOT::Math::Minimizer> minimizer(
-    ROOT::Math::Factory::CreateMinimizer("Minuit2", "Migrad"));
-  minimizer->SetFunction(function);
-  minimizer->SetMaxFunctionCalls(100000);
-  minimizer->SetTolerance(1e-7);
-  minimizer->SetPrintLevel(0);
-
-  for (int id = 0; id < kNData; ++id) {
-    double sum = 0.0;
-    for (int ip = 0; ip < graphs[id]->GetN(); ++ip) {
-      double x = 0.0, y = 0.0;
-      graphs[id]->GetPoint(ip, x, y);
-      sum += std::max(y, 1e-6);
-    }
-    const double mean = sum / graphs[id]->GetN();
-    minimizer->SetLimitedVariable(id, Form("logN_%d", id), std::log(mean),
-                                  0.02, -20.0, 20.0);
-  }
-  for (int l = 1; l <= order; ++l)
-    minimizer->SetLimitedVariable(kNData + l - 1, Form("r%d", l),
-                                  0.0, 0.02, -20.0, 20.0);
-
-  SimultaneousResult result;
-  result.ok = minimizer->Minimize();
-  result.chi2 = minimizer->MinValue();
-  int nPoints = 0;
-  for (const auto *graph : graphs) nPoints += graph->GetN();
-  result.ndf = nPoints - static_cast<int>(objective.NPar());
-  const double *p = minimizer->X();
-  for (int id = 0; id < kNData; ++id) result.norm.push_back(std::exp(p[id]));
-  for (int l = 1; l <= order; ++l) result.ratio.push_back(p[kNData + l - 1]);
-  return result;
+int CountPoints(const std::vector<DataSet> &data) {
+  int n=0; for(const auto &set:data) n+=set.graph->GetN(); return n;
 }
 
-void DrawSimultaneousOrderScan(
-    const DataSet *data, const std::vector<TGraphErrors *> &graphs,
-    const std::vector<SimultaneousResult> &results, TCanvas &canvas) {
-  canvas.Clear();
-  canvas.Divide(2, 2);
-  const int colors[] = {kGray + 2, kGreen + 2, kOrange + 7, kRed + 1};
-  const int styles[] = {2, 7, 9, 1};
+FitResult Fit(const std::vector<DataSet> &data,Sharing sharing,int order,int starts) {
+  Objective objective(data,sharing,order);
+  ROOT::Math::Functor function(objective,NParameters(sharing,order));
+  FitResult best; best.sharing=sharing; best.order=order;
+  std::mt19937 engine(1670+100*order+(sharing==Sharing::AllChannels?0:1405));
+  std::uniform_real_distribution<double> randomRatio(-1.0,1.0);
+  for(int start=0;start<std::max(1,starts);++start) {
+    auto min=std::unique_ptr<ROOT::Math::Minimizer>(ROOT::Math::Factory::CreateMinimizer("Minuit2","Migrad"));
+    min->SetFunction(function); min->SetMaxFunctionCalls(100000);
+    min->SetTolerance(1.0e-7); min->SetPrintLevel(0);
+    for(int id=0;id<kNData;++id) {
+      double mean=0.0;
+      for(int point=0;point<data[id].graph->GetN();++point) {
+        double x=0.0,y=0.0; data[id].graph->GetPoint(point,x,y); mean+=std::max(y,1.0e-6);
+      }
+      mean/=data[id].graph->GetN();
+      min->SetLimitedVariable(id,ParameterName(sharing,order,id).Data(),std::log(mean),0.03,-20.0,20.0);
+    }
+    for(int id=kNData;id<NParameters(sharing,order);++id)
+      min->SetLimitedVariable(id,ParameterName(sharing,order,id).Data(),
+        start==0?0.0:randomRatio(engine),0.02,-20.0,20.0);
+    const bool ok=min->Minimize();
+    if(!std::isfinite(min->MinValue()) || min->MinValue()>=best.chi2) continue;
+    best.ok=ok; best.status=min->Status(); best.chi2=min->MinValue();
+    best.ndf=CountPoints(data)-NParameters(sharing,order);
+    best.parameter.assign(min->X(),min->X()+NParameters(sharing,order));
+    best.error.assign(min->Errors(),min->Errors()+NParameters(sharing,order));
+  }
+  return best;
+}
 
-  for (int id = 0; id < kNData; ++id) {
-    canvas.cd(id + 1);
-    auto *graph = static_cast<TGraphErrors *>(
-      graphs[id]->Clone(Form("simultaneous_%s", data[id].key)));
-    graph->SetTitle(Form("Dataset %s: simultaneous-order comparison;cos#theta;Weighted Events / 0.02",
-                         data[id].key));
-    StyleGraph(*graph, data[id].yMax);
-    graph->Draw("AP");
+double AIC(const FitResult &fit) { return fit.chi2+2.0*fit.parameter.size(); }
+double BIC(const FitResult &fit,int n) { return fit.chi2+fit.parameter.size()*std::log(double(n)); }
 
-    auto *legend = new TLegend(0.12, 0.62, 0.60, 0.89);
-    legend->SetBorderSize(0);
-    legend->SetFillStyle(0);
-    legend->SetTextSize(0.032);
-    legend->AddEntry(graph, "data", "pe");
-    for (int order = 0; order <= kMaxOrder; ++order) {
-      const auto &result = results[order];
-      auto *curve = MakeLegendre(Form("global_%s_P%d", data[id].key, order), order);
-      curve->SetLineColor(colors[order]);
-      curve->SetLineStyle(styles[order]);
-      curve->SetParameter(0, result.norm[id]);
-      for (int l = 1; l <= order; ++l)
-        curve->SetParameter(l, result.norm[id] * result.ratio[l - 1]);
-      curve->Draw("SAME");
-      legend->AddEntry(curve, Form("P_{0}...P_{%d}  (global #chi^{2}/ndf=%.1f/%d)",
-                                   order, result.chi2, result.ndf), "l");
+double DataSetChi2(const std::vector<DataSet> &data,int id,const FitResult &fit) {
+  double chi2=0.0; const auto &graph=*data[id].graph;
+  for(int point=0;point<graph.GetN();++point) {
+    double x=0.0,y=0.0; graph.GetPoint(point,x,y);
+    const double ey=graph.GetErrorY(point); if(!(ey>0.0)) continue;
+    const double pull=(y-Prediction(data[id],id,x,fit))/ey; chi2+=pull*pull;
+  }
+  return chi2;
+}
+
+std::unique_ptr<TGraph> ModelGraph(const DataSet &set,int id,const FitResult &fit,const char *name) {
+  auto graph=std::make_unique<TGraph>(401); graph->SetName(name);
+  for(int i=0;i<401;++i) { const double x=-1.0+2.0*i/400.0; graph->SetPoint(i,x,Prediction(set,id,x,fit)); }
+  return graph;
+}
+
+void DrawCover(TCanvas &canvas,const std::vector<DataSet> &data,const FormationInput &formation,
+               const std::vector<FitResult> &common,const std::vector<FitResult> &mode,int starts) {
+  canvas.Clear(); TPaveText text(0.06,0.05,0.94,0.95,"NDC");
+  text.SetBorderSize(0); text.SetFillColor(kWhite); text.SetTextAlign(12); text.SetTextFont(42); text.SetTextSize(0.026);
+  TDatime now; text.AddText("Timmermans #Sigma(1670) production-angle Legendre fit");
+  text.AddText(Form("Generated: %s; data: 4.2 GeV/c, %d points",now.AsSQLString(),CountPoints(data)));
+  text.AddText("Angle: target-proton direction versus #Sigma(1670) direction in the overall CM");
+  text.AddText(Form("Formation D13 metadata: M=%.6f #pm %.6f, #Gamma=%.6f #pm %.6f GeV",
+    formation.mass,formation.massError,formation.width,formation.widthError));
+  text.AddText("Fit: N_{i}[P_{0}+#Sigma r_{l}P_{l}(cos#theta_{p})], independent N_{i}");
+  text.AddText(Form("Multi-starts per order/sharing model: %d",starts));
+  for(int order=0;order<=kMaxOrder;++order)
+    text.AddText(Form("P0...P%d: common #chi^{2}/ndf=%.2f/%d; decay-mode #chi^{2}/ndf=%.2f/%d",
+      order,common[order].chi2,common[order].ndf,mode[order].chi2,mode[order].ndf));
+  text.AddText("M and #Gamma are not fitted: the production graphs have no invariant-mass axis.");
+  text.Draw(); canvas.Modified(); canvas.Update();
+}
+
+void DrawOrderComparison(TCanvas &canvas,const std::vector<DataSet> &data,
+                         const std::vector<FitResult> &fits,Sharing sharing) {
+  canvas.Clear(); canvas.Divide(2,2);
+  const int colors[]={kGray+2,kGreen+2,kOrange+7,kRed+1};
+  const int styles[]={2,7,9,1};
+  for(int id=0;id<kNData;++id) {
+    canvas.cd(id+1); gPad->SetTopMargin(0.10);
+    auto *display=static_cast<TGraphErrors*>(data[id].graph->Clone(Form("display_%s_%d",data[id].key,int(sharing))));
+    display->SetTitle(Form("%s (%s);cos#theta_{p};Weighted events / 0.02",data[id].key,data[id].label));
+    display->SetMarkerStyle(20); display->SetMarkerSize(0.75); display->SetMinimum(0.0); display->Draw("AP");
+    auto *legend=new TLegend(0.12,0.59,0.63,0.89); legend->SetBorderSize(0); legend->SetFillStyle(0); legend->SetTextSize(0.030);
+    legend->AddEntry(display,"data","pe");
+    for(int order=0;order<=kMaxOrder;++order) {
+      auto curve=ModelGraph(data[id],id,fits[order],Form("curve_%d_%s_P%d",int(sharing),data[id].key,order));
+      curve->SetLineColor(colors[order]); curve->SetLineStyle(styles[order]); curve->SetLineWidth(2); curve->Draw("L SAME");
+      legend->AddEntry(curve.release(),Form("P_{0}...P_{%d}: global #chi^{2}/ndf %.1f/%d",order,fits[order].chi2,fits[order].ndf),"l");
     }
     legend->Draw();
   }
-  canvas.Modified();
-  canvas.Update();
 }
 
-} // namespace
-
-void production_fit() {
-  gStyle->SetOptStat(0);
-  gStyle->SetOptFit(1111);
-  gStyle->SetNdivisions(105, "XY");
-
-  const DataSet data[] = {{"A",70.0}, {"B",55.0}, {"C",70.0}, {"D",45.0}};
-  const TString dataPath = FindDataFile();
-  std::unique_ptr<TFile> input(TFile::Open(dataPath, "READ"));
-  if (!input || input->IsZombie())
-    throw std::runtime_error(Form("cannot open %s", dataPath.Data()));
-
-  std::vector<TGraphErrors *> graphs;
-  for (const auto &set : data) {
-    auto *graph = dynamic_cast<TGraphErrors *>(
-      input->Get(Form("crosssection_%s", set.key)));
-    if (!graph) throw std::runtime_error(Form("missing crosssection_%s", set.key));
-    graphs.push_back(graph);
+void WriteRoot(const std::vector<DataSet> &data,const FormationInput &formation,
+               const std::vector<FitResult> &common,const std::vector<FitResult> &mode) {
+  TFile output(kOutputRoot,"RECREATE");
+  TNamed("model","simultaneous differential-yield Legendre expansion").Write();
+  TNamed("formation_source",formation.source.Data()).Write();
+  TParameter<double>("M_1670_formation",formation.mass).Write();
+  TParameter<double>("Gamma_1670_formation",formation.width).Write();
+  for(const auto *collection:{&common,&mode}) for(const auto &fit:*collection) {
+    const TString directoryName=Form("%s_P%d",fit.sharing==Sharing::AllChannels?"Common":"DecayMode",fit.order);
+    auto *directory=output.mkdir(directoryName); directory->cd();
+    TParameter<double>("chi2",fit.chi2).Write(); TParameter<int>("ndf",fit.ndf).Write();
+    TParameter<double>("AIC",AIC(fit)).Write(); TParameter<double>("BIC",BIC(fit,CountPoints(data))).Write();
+    for(size_t i=0;i<fit.parameter.size();++i) {
+      const TString name=ParameterName(fit.sharing,fit.order,int(i));
+      TParameter<double>(name,fit.parameter[i]).Write(); TParameter<double>(name+"_error",fit.error[i]).Write();
+    }
+    for(int id=0;id<kNData;++id) {
+      data[id].graph->Write(Form("data_%s",data[id].key));
+      auto curve=ModelGraph(data[id],id,fit,Form("model_%s",data[id].key)); curve->Write();
+    }
+    output.cd();
   }
+  output.Close();
+}
 
-  TCanvas canvas("sigma1670_canvas", "Sigma(1670) Legendre fits", 1000, 800);
-  canvas.Print(Form("%s[", kOutputPdf));
-
-  // Four pages: one order scan for each measured final state.
-  for (int id = 0; id < kNData; ++id) {
-    DrawIndividualOrderScan(data[id], *graphs[id], canvas);
-    canvas.Print(kOutputPdf);
+void WriteSummary(const std::vector<DataSet> &data,const FormationInput &formation,
+                  const std::vector<FitResult> &common,const std::vector<FitResult> &mode,int starts) {
+  std::ofstream out("production-fit-summary.md");
+  out << "# Production Legendre fit result\n\n- Formation source: `" << formation.source << "`\n"
+      << "- Formation M/Gamma [GeV]: " << formation.mass << " / " << formation.width << "\n"
+      << "- Points: " << CountPoints(data) << "\n- Starts per fit: " << starts << "\n\n"
+      << "| Sharing | Order | chi-square | ndf | AIC | BIC |\n|---|---:|---:|---:|---:|---:|\n";
+  for(const auto *fits:{&common,&mode}) for(const auto &fit:*fits)
+    out << "| " << SharingName(fit.sharing) << " | " << fit.order << " | " << fit.chi2 << " | " << fit.ndf
+        << " | " << AIC(fit) << " | " << BIC(fit,CountPoints(data)) << " |\n";
+  for(const auto *fits:{&common,&mode}) for(const auto &fit:*fits) {
+    out << "\n## " << SharingName(fit.sharing) << ", P0...P" << fit.order << "\n\n"
+        << "| Parameter | Value | Error |\n|---|---:|---:|\n";
+    for(size_t i=0;i<fit.parameter.size();++i)
+      out << "| " << ParameterName(fit.sharing,fit.order,int(i)) << " | "
+          << std::setprecision(9) << fit.parameter[i] << " | " << fit.error[i] << " |\n";
+    out << "\nDataset chi-square: ";
+    for(int id=0;id<kNData;++id) out << data[id].key << "=" << DataSetChi2(data,id,fit) << (id+1<kNData?", ":".\n");
   }
+  out << "\nThe formation pole is metadata, not an angular-fit parameter, because no invariant-mass axis is available.\n";
+}
 
-  // One page: overlay all simultaneous common-shape orders in each channel.
-  std::cout << "\nSimultaneous fits (independent N_i, shared a_l/a_0)" << std::endl;
-  std::vector<SimultaneousResult> simultaneousResults;
-  for (int order = 0; order <= kMaxOrder; ++order) {
-    const auto result = FitSimultaneously(graphs, order);
-    simultaneousResults.push_back(result);
-    std::cout << "  through a" << order << ": status="
-              << (result.ok ? "OK" : "FAILED") << "  chi2/ndf="
-              << result.chi2 << "/" << result.ndf;
-    for (int l = 1; l <= order; ++l)
-      std::cout << "  a" << l << "/a0=" << result.ratio[l - 1];
-    std::cout << std::endl;
+} // namespace ProductionLegendre
+
+void production_fit(int numberOfStarts=12) {
+  using namespace ProductionLegendre;
+  gStyle->SetOptStat(0); gStyle->SetOptFit(0);
+  const auto formation=LoadFormationInput(); auto data=LoadData();
+  std::vector<FitResult> common,mode;
+  for(int order=0;order<=kMaxOrder;++order) {
+    common.push_back(Fit(data,Sharing::AllChannels,order,numberOfStarts));
+    mode.push_back(Fit(data,Sharing::ByDecayMode,order,numberOfStarts));
+    std::cout << "P0...P" << order << ": common " << common.back().chi2 << "/" << common.back().ndf
+              << ", decay-mode " << mode.back().chi2 << "/" << mode.back().ndf << std::endl;
   }
-  DrawSimultaneousOrderScan(data, graphs, simultaneousResults, canvas);
-  canvas.Print(kOutputPdf);
-
-  canvas.Print(Form("%s]", kOutputPdf));
-  std::cout << "Wrote five-page PDF: " << kOutputPdf << std::endl;
+  TCanvas canvas("c_production","Production Legendre fits",1100,850);
+  canvas.Print(Form("%s[",kOutputPdf)); DrawCover(canvas,data,formation,common,mode,numberOfStarts); canvas.Print(kOutputPdf);
+  DrawOrderComparison(canvas,data,common,Sharing::AllChannels); canvas.Print(kOutputPdf);
+  DrawOrderComparison(canvas,data,mode,Sharing::ByDecayMode); canvas.Print(kOutputPdf);
+  canvas.Print(Form("%s]",kOutputPdf));
+  WriteRoot(data,formation,common,mode); WriteSummary(data,formation,common,mode,numberOfStarts);
+  std::cout << "Wrote Legendre order comparisons to " << kOutputPdf << std::endl;
 }
