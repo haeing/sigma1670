@@ -11,6 +11,7 @@
 #include <TGraph.h>
 #include <TGraphErrors.h>
 #include <TLegend.h>
+#include <TMath.h>
 #include <TNamed.h>
 #include <TParameter.h>
 #include <TPaveText.h>
@@ -67,8 +68,18 @@ struct FitResult {
 };
 
 const char *SharingName(Sharing sharing) {
-  return sharing==Sharing::AllChannels ? "all-channel common shape"
-                                       : "decay-mode shapes";
+  return sharing==Sharing::AllChannels
+    ? "S0: single Sigma(1670), strict factorization"
+    : "S1: single Sigma(1670), effective decay responses";
+}
+
+double GoodnessPValue(const FitResult &fit) {
+  return fit.ndf>0?TMath::Prob(fit.chi2,fit.ndf):0.0;
+}
+
+double NestedPValue(const FitResult &strict,const FitResult &response) {
+  const int extra=int(response.parameter.size()-strict.parameter.size());
+  return extra>0?TMath::Prob(strict.chi2-response.chi2,extra):1.0;
 }
 
 TString FindFile(const std::vector<TString> &paths) {
@@ -238,11 +249,15 @@ void DrawCover(TCanvas &canvas,const std::vector<DataSet> &data,const FormationI
   text.AddText("Angle: target-proton direction versus #Sigma(1670) direction in the overall CM");
   text.AddText(Form("Formation D13 metadata: M=%.6f #pm %.6f, #Gamma=%.6f #pm %.6f GeV",
     formation.mass,formation.massError,formation.width,formation.widthError));
+  text.AddText("S0: one #Sigma(1670), factorized decay, common normalized production shape");
+  text.AddText("S1: same one #Sigma(1670), effective P-wave/D-wave decay-response shapes");
   text.AddText("Fit: N_{i}[P_{0}+#Sigma r_{l}P_{l}(cos#theta_{p})], independent N_{i}");
   text.AddText(Form("Multi-starts per order/sharing model: %d",starts));
   for(int order=0;order<=kMaxOrder;++order)
-    text.AddText(Form("P0...P%d: common #chi^{2}/ndf=%.2f/%d; decay-mode #chi^{2}/ndf=%.2f/%d",
-      order,common[order].chi2,common[order].ndf,mode[order].chi2,mode[order].ndf));
+    text.AddText(Form("P0...P%d: S0 %.2f/%d; S1 %.2f/%d; #Delta#chi^{2}=%.2f (%d dof), p=%.2g",
+      order,common[order].chi2,common[order].ndf,mode[order].chi2,mode[order].ndf,
+      common[order].chi2-mode[order].chi2,order,
+      NestedPValue(common[order],mode[order])));
   text.AddText("M and #Gamma are not fitted: the production graphs have no invariant-mass axis.");
   text.Draw(); canvas.Modified(); canvas.Update();
 }
@@ -272,6 +287,12 @@ void WriteRoot(const std::vector<DataSet> &data,const FormationInput &formation,
                const std::vector<FitResult> &common,const std::vector<FitResult> &mode) {
   TFile output(kOutputRoot,"RECREATE");
   TNamed("model","simultaneous differential-yield Legendre expansion").Write();
+  TNamed("S0_interpretation",
+    "one known Sigma(1670), strict production-decay factorization: common normalized shape").Write();
+  TNamed("S1_interpretation",
+    "one known Sigma(1670) retained, with unconstrained effective decay-mode response coefficients").Write();
+  TNamed("identifiability_warning",
+    "one-dimensional mass-integrated angular data cannot distinguish decay response from an additional resonance").Write();
   TNamed("formation_source",formation.source.Data()).Write();
   TParameter<double>("M_1670_formation",formation.mass).Write();
   TParameter<double>("Gamma_1670_formation",formation.width).Write();
@@ -279,6 +300,7 @@ void WriteRoot(const std::vector<DataSet> &data,const FormationInput &formation,
     const TString directoryName=Form("%s_P%d",fit.sharing==Sharing::AllChannels?"Common":"DecayMode",fit.order);
     auto *directory=output.mkdir(directoryName); directory->cd();
     TParameter<double>("chi2",fit.chi2).Write(); TParameter<int>("ndf",fit.ndf).Write();
+    TParameter<double>("goodness_p_value",GoodnessPValue(fit)).Write();
     TParameter<double>("AIC",AIC(fit)).Write(); TParameter<double>("BIC",BIC(fit,CountPoints(data))).Write();
     for(size_t i=0;i<fit.parameter.size();++i) {
       const TString name=ParameterName(fit.sharing,fit.order,int(i));
@@ -299,10 +321,18 @@ void WriteSummary(const std::vector<DataSet> &data,const FormationInput &formati
   out << "# Production Legendre fit result\n\n- Formation source: `" << formation.source << "`\n"
       << "- Formation M/Gamma [GeV]: " << formation.mass << " / " << formation.width << "\n"
       << "- Points: " << CountPoints(data) << "\n- Starts per fit: " << starts << "\n\n"
-      << "| Sharing | Order | chi-square | ndf | AIC | BIC |\n|---|---:|---:|---:|---:|---:|\n";
+      << "## Single-resonance sufficiency tests\n\n"
+      << "- S0: one known Sigma(1670), strict production-decay factorization and one common normalized shape.\n"
+      << "- S1: the same one Sigma(1670), with effective decay-mode response coefficients for Lambda(1405) pi and Sigma pi.\n\n"
+      << "| Model | Order | chi-square | ndf | goodness p | AIC | BIC |\n|---|---:|---:|---:|---:|---:|---:|\n";
   for(const auto *fits:{&common,&mode}) for(const auto &fit:*fits)
     out << "| " << SharingName(fit.sharing) << " | " << fit.order << " | " << fit.chi2 << " | " << fit.ndf
-        << " | " << AIC(fit) << " | " << BIC(fit,CountPoints(data)) << " |\n";
+        << " | " << GoodnessPValue(fit) << " | " << AIC(fit) << " | " << BIC(fit,CountPoints(data)) << " |\n";
+  out << "\n## Nested S0 versus S1 test\n\n"
+      << "| Order | Delta chi-square | Extra response parameters | asymptotic p |\n|---:|---:|---:|---:|\n";
+  for(int order=0;order<=kMaxOrder;++order)
+    out << "| " << order << " | " << common[order].chi2-mode[order].chi2
+        << " | " << order << " | " << NestedPValue(common[order],mode[order]) << " |\n";
   for(const auto *fits:{&common,&mode}) for(const auto &fit:*fits) {
     out << "\n## " << SharingName(fit.sharing) << ", P0...P" << fit.order << "\n\n"
         << "| Parameter | Value | Error |\n|---|---:|---:|\n";
@@ -312,7 +342,11 @@ void WriteSummary(const std::vector<DataSet> &data,const FormationInput &formati
     out << "\nDataset chi-square: ";
     for(int id=0;id<kNData;++id) out << data[id].key << "=" << DataSetChi2(data,id,fit) << (id+1<kNData?", ":".\n");
   }
-  out << "\nThe formation pole is metadata, not an angular-fit parameter, because no invariant-mass axis is available.\n";
+  out << "\n## Interpretation boundary\n\n"
+      << "Rejecting S0 rejects strict factorization of the observed one-dimensional shapes, not the single-Sigma(1670) hypothesis itself. "
+      << "S1 can still represent one Sigma(1670) with different P-wave and D-wave decay/acceptance responses. "
+      << "Because those responses are unconstrained without multidimensional efficiency information, this fit cannot distinguish S1 from background or an additional resonance.\n\n"
+      << "The formation pole is metadata, not an angular-fit parameter, because no invariant-mass axis is available.\n";
 }
 
 } // namespace ProductionLegendre

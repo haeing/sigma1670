@@ -5,18 +5,32 @@
 - Points: 46
 - Starts per fit: 12
 
-| Sharing | Order | chi-square | ndf | AIC | BIC |
-|---|---:|---:|---:|---:|---:|
-| all-channel common shape | 0 | 382.49 | 42 | 390.49 | 397.805 |
-| all-channel common shape | 1 | 330.207 | 41 | 340.207 | 349.35 |
-| all-channel common shape | 2 | 227.39 | 40 | 239.39 | 250.362 |
-| all-channel common shape | 3 | 213.236 | 39 | 227.236 | 240.037 |
-| decay-mode shapes | 0 | 382.49 | 42 | 390.49 | 397.805 |
-| decay-mode shapes | 1 | 291.405 | 40 | 303.405 | 314.376 |
-| decay-mode shapes | 2 | 206.402 | 38 | 222.402 | 237.031 |
-| decay-mode shapes | 3 | 156.988 | 36 | 176.988 | 195.274 |
+## Single-resonance sufficiency tests
 
-## all-channel common shape, P0...P0
+- S0: one known Sigma(1670), strict production-decay factorization and one common normalized shape.
+- S1: the same one Sigma(1670), with effective decay-mode response coefficients for Lambda(1405) pi and Sigma pi.
+
+| Model | Order | chi-square | ndf | goodness p | AIC | BIC |
+|---|---:|---:|---:|---:|---:|---:|
+| S0: single Sigma(1670), strict factorization | 0 | 382.49 | 42 | 1.72433e-56 | 390.49 | 397.805 |
+| S0: single Sigma(1670), strict factorization | 1 | 330.207 | 41 | 7.31178e-47 | 340.207 | 349.35 |
+| S0: single Sigma(1670), strict factorization | 2 | 227.39 | 40 | 4.73626e-28 | 239.39 | 250.362 |
+| S0: single Sigma(1670), strict factorization | 3 | 213.236 | 39 | 7.08189e-26 | 227.236 | 240.037 |
+| S1: single Sigma(1670), effective decay responses | 0 | 382.49 | 42 | 1.72433e-56 | 390.49 | 397.805 |
+| S1: single Sigma(1670), effective decay responses | 1 | 291.405 | 40 | 6.3569e-40 | 303.405 | 314.376 |
+| S1: single Sigma(1670), effective decay responses | 2 | 206.402 | 38 | 5.04225e-25 | 222.402 | 237.031 |
+| S1: single Sigma(1670), effective decay responses | 3 | 156.988 | 36 | 4.74068e-17 | 176.988 | 195.274 |
+
+## Nested S0 versus S1 test
+
+| Order | Delta chi-square | Extra response parameters | asymptotic p |
+|---:|---:|---:|---:|
+| 0 | 0 | 0 | 1 |
+| 1 | 38.8023 | 1 | 4.68967e-10 |
+| 2 | 20.9883 | 2 | 2.76984e-05 |
+| 3 | 56.2484 | 3 | 3.71817e-12 |
+
+## S0: single Sigma(1670), strict factorization, P0...P0
 
 | Parameter | Value | Error |
 |---|---:|---:|
@@ -27,7 +41,7 @@
 
 Dataset chi-square: A=85.0819011, B=81.7567603, C=121.391568, D=94.2602278.
 
-## all-channel common shape, P0...P1
+## S0: single Sigma(1670), strict factorization, P0...P1
 
 | Parameter | Value | Error |
 |---|---:|---:|
@@ -39,7 +53,7 @@ Dataset chi-square: A=85.0819011, B=81.7567603, C=121.391568, D=94.2602278.
 
 Dataset chi-square: A=78.6262054, B=87.2008217, C=107.550021, D=56.8298529.
 
-## all-channel common shape, P0...P2
+## S0: single Sigma(1670), strict factorization, P0...P2
 
 | Parameter | Value | Error |
 |---|---:|---:|
@@ -52,7 +66,7 @@ Dataset chi-square: A=78.6262054, B=87.2008217, C=107.550021, D=56.8298529.
 
 Dataset chi-square: A=37.4980741, B=61.5115575, C=96.5975748, D=31.7825835.
 
-## all-channel common shape, P0...P3
+## S0: single Sigma(1670), strict factorization, P0...P3
 
 | Parameter | Value | Error |
 |---|---:|---:|
@@ -66,7 +80,7 @@ Dataset chi-square: A=37.4980741, B=61.5115575, C=96.5975748, D=31.7825835.
 
 Dataset chi-square: A=34.4484904, B=60.7597329, C=88.4855874, D=29.5422164.
 
-## decay-mode shapes, P0...P0
+## S1: single Sigma(1670), effective decay responses, P0...P0
 
 | Parameter | Value | Error |
 |---|---:|---:|
@@ -77,7 +91,7 @@ Dataset chi-square: A=34.4484904, B=60.7597329, C=88.4855874, D=29.5422164.
 
 Dataset chi-square: A=85.0819011, B=81.7567603, C=121.391568, D=94.2602278.
 
-## decay-mode shapes, P0...P1
+## S1: single Sigma(1670), effective decay responses, P0...P1
 
 | Parameter | Value | Error |
 |---|---:|---:|
@@ -90,7 +104,7 @@ Dataset chi-square: A=85.0819011, B=81.7567603, C=121.391568, D=94.2602278.
 
 Dataset chi-square: A=40.998345, B=82.95697, C=108.129065, D=59.3201884.
 
-## decay-mode shapes, P0...P2
+## S1: single Sigma(1670), effective decay responses, P0...P2
 
 | Parameter | Value | Error |
 |---|---:|---:|
@@ -105,7 +119,7 @@ Dataset chi-square: A=40.998345, B=82.95697, C=108.129065, D=59.3201884.
 
 Dataset chi-square: A=31.2632527, B=59.4553323, C=84.3339295, D=31.3490008.
 
-## decay-mode shapes, P0...P3
+## S1: single Sigma(1670), effective decay responses, P0...P3
 
 | Parameter | Value | Error |
 |---|---:|---:|
@@ -121,5 +135,9 @@ Dataset chi-square: A=31.2632527, B=59.4553323, C=84.3339295, D=31.3490008.
 | r3_SigmaPi | 0.492821898 | 0.20142237 |
 
 Dataset chi-square: A=23.4072762, B=57.2525502, C=48.730821, D=27.5969499.
+
+## Interpretation boundary
+
+Rejecting S0 rejects strict factorization of the observed one-dimensional shapes, not the single-Sigma(1670) hypothesis itself. S1 can still represent one Sigma(1670) with different P-wave and D-wave decay/acceptance responses. Because those responses are unconstrained without multidimensional efficiency information, this fit cannot distinguish S1 from background or an additional resonance.
 
 The formation pole is metadata, not an angular-fit parameter, because no invariant-mass axis is available.
