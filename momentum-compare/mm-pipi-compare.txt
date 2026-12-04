@@ -1,0 +1,8 @@
+# p_K, s, a | pi mean p | MM(pi- pi+) rms Lambda, Sigma0 [MeV] | Sigma0 window 1.16-1.23: Sigma0 eff, Lambda leak
+0.735 0.03 0.010 | 0.219 |  10.4   7.7 | 1.000 0.000
+1.170 0.03 0.010 | 0.353 |  17.7  14.8 | 0.983 0.008
+0.735 0.05 0.015 | 0.219 |  17.3  12.8 | 0.994 0.007
+1.170 0.05 0.015 | 0.352 |  29.5  24.6 | 0.858 0.069
+# MM2(Lambda) for Lambda pi0 / Sigma0 pi0 (Lambda from smeared p pi-) | Lambda pi0 mean, rms | Sigma0 pi0 mean, rms [GeV2] | Sigma0 pi0 fraction within the Lambda pi0 mean +-2 rms
+0.735 | 0.0176 0.0275 | 0.1013 0.0518 | 0.334
+1.170 | 0.0201 0.0460 | 0.1439 0.0815 | 0.368

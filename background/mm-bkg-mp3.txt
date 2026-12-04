@@ -1,0 +1,8 @@
+# MM(pi-) per 1 ub cross section and hour (HTOF Mp >= 3, DAQ 0.8 x offline 0.5); pi- from the production vertex
+# sample | generated reactions | HTOF Mp>=k fraction | entries/h/ub all MM | in 1.60-1.73 GeV | in 1.64-1.70 GeV
+7218   |   36532 | 0.494 | 2.153 | 2.153 | 2.153
+7219   |   36358 | 0.709 | 6.183 | 6.178 | 5.331
+7212   |   18423 | 0.505 | 2.011 | 0.565 | 0.270
+7213   |   18352 | 0.491 | 2.140 | 0.677 | 0.317
+7214   |   18547 | 0.046 | 0.199 | 0.066 | 0.031
+7215   |   18299 | 0.045 | 0.000 | 0.000 | 0.000

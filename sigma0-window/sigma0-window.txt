@@ -1,0 +1,14 @@
+# HTOF Mp>=3 & proton TPC hit; pairing by M(p pi-) closest to Lambda (no truth, no vertex); Sigma0 window MM(pi- pi+) 1.16-1.23
+# s, a | sample | events | Lambda window eff | correct pairing | Sigma0 window: truth pairing, reconstructed pairing (fraction of events)
+# s 0.03 a 0.010: M(p pi-) rms 2.2 MeV -> Lambda window +- 6.7 MeV
+0.03 0.010 | 7218 |  17228 | 0.994 | 0.957 | 0.963 0.963
+0.03 0.010 | 7213 |   8609 | 0.994 | 0.991 | 0.968 0.968
+0.03 0.010 | 7212 |   8839 | 0.995 | 0.994 | 0.008 0.008
+# s 0.05 a 0.015: M(p pi-) rms 3.7 MeV -> Lambda window +- 11.0 MeV
+0.05 0.015 | 7218 |  17228 | 0.996 | 0.932 | 0.816 0.814
+0.05 0.015 | 7213 |   8609 | 0.995 | 0.986 | 0.832 0.831
+0.05 0.015 | 7212 |   8839 | 0.995 | 0.990 | 0.059 0.059
+# s 0.08 a 0.025: M(p pi-) rms 5.9 MeV -> Lambda window +- 17.8 MeV
+0.08 0.025 | 7218 |  17228 | 0.996 | 0.895 | 0.589 0.586
+0.08 0.025 | 7213 |   8609 | 0.996 | 0.976 | 0.621 0.621
+0.08 0.025 | 7212 |   8839 | 0.994 | 0.983 | 0.157 0.157

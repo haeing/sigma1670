@@ -1,0 +1,28 @@
+# 1.17 GeV/c, 50k K/spill, 4.2 s, LH2 6.0 cm, DAQ 0.8 x offline 0.5: 10.904 reactions per ub per h; yields below for 1 h of beam (x DAQ 0.8 x offline 0.5 x acceptance)
+# events per 1 h | acceptance in ()
+== Sigma pi: Sigma(1670) -> Sigma0 pi (7218) (36532 generated reactions)
+Mp>=2 (0.806) | 10 ub:     35.1 50 ub:    175.7 100 ub:    351.4 1000 ub:   3514.0 10000 ub:  35140.4
+Mp>=3 (0.494) | 10 ub:     21.5 50 ub:    107.7 100 ub:    215.3 1000 ub:   2153.2 10000 ub:  21532.2
+Mp>=4 (0.203) | 10 ub:      8.8 50 ub:     44.2 100 ub:     88.5 1000 ub:    884.9 10000 ub:   8849.3
+== Sigma pi pi: Sigma(1670) -> Lambda(1405) pi -> Sigma+ pi- pi (7219) (36358 generated reactions)
+Mp>=2 (0.947) | 10 ub:     41.3 50 ub:    206.4 100 ub:    412.9 1000 ub:   4129.0 10000 ub:  41289.9
+Mp>=3 (0.709) | 10 ub:     30.9 50 ub:    154.6 100 ub:    309.1 1000 ub:   3091.3 10000 ub:  30913.2
+Mp>=4 (0.299) | 10 ub:     13.0 50 ub:     65.2 100 ub:    130.5 1000 ub:   1305.0 10000 ub:  13049.5
+== MM(pi-) per 1 h, HTOF Mp>=3, window 1.64-1.70 GeV (signal with BW width, Sigma(1670)+ = half of sigma); Sigma0 pi+ pi- 1 mb, Lambda pi+ pi- 3.44 mb
+no cut        sigma     10 ub | signal       5.8, Sigma0 pi+ pi-   320.4, Lambda pi+ pi-   939.0, S/B   0.005, S/sqrt(B)    0.16
+Sigma0 window sigma     10 ub | signal       5.6, Sigma0 pi+ pi-   308.5, Lambda pi+ pi-    10.6, S/B   0.017, S/sqrt(B)    0.31
+no cut        sigma    100 ub | signal      57.6, Sigma0 pi+ pi-   320.4, Lambda pi+ pi-   939.0, S/B   0.046, S/sqrt(B)    1.62
+Sigma0 window sigma    100 ub | signal      55.5, Sigma0 pi+ pi-   308.5, Lambda pi+ pi-    10.6, S/B   0.174, S/sqrt(B)    3.11
+no cut        sigma   1000 ub | signal     575.8, Sigma0 pi+ pi-   320.4, Lambda pi+ pi-   939.0, S/B   0.457, S/sqrt(B)   16.22
+Sigma0 window sigma   1000 ub | signal     555.1, Sigma0 pi+ pi-   308.5, Lambda pi+ pi-    10.6, S/B   1.740, S/sqrt(B)   31.08
+no cut        sigma  10000 ub | signal    5757.8, Sigma0 pi+ pi-   320.4, Lambda pi+ pi-   939.0, S/B   4.572, S/sqrt(B)  162.25
+Sigma0 window sigma  10000 ub | signal    5551.4, Sigma0 pi+ pi-   308.5, Lambda pi+ pi-    10.6, S/B  17.399, S/sqrt(B)  310.78
+== Sigma pi pi, MM(pi-) per 1 h per ub, HTOF Mp>=3, Lambda(1405) window, both pairings | all | 1.64-1.70
+7219 production pi- 1.547 | 0.881 ; other pi- 1.546 | 0.633
+7220 (both pairings) 5.245 | 2.051
+7221 (both pairings) 5.769 | 3.055
+7222 (both pairings) 5.528 | 3.281
+sigma     10 ub, backgrounds 100 ub each: signal     15.1, background   838.7, S/B   0.018, S/sqrt(B)    0.52
+sigma    100 ub, backgrounds 100 ub each: signal    151.4, background   838.7, S/B   0.180, S/sqrt(B)    5.23
+sigma   1000 ub, backgrounds 100 ub each: signal   1513.7, background   838.7, S/B   1.805, S/sqrt(B)   52.27
+sigma  10000 ub, backgrounds 100 ub each: signal  15137.3, background   838.7, S/B  18.049, S/sqrt(B)  522.70
