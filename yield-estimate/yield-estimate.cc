@@ -17,6 +17,7 @@
 #include <set>
 #include <vector>
 #include "TCanvas.h"
+#include "TVirtualPad.h"
 #include "TChain.h"
 #include "TFile.h"
 #include "TGraph.h"
@@ -89,7 +90,7 @@ void yield_estimate(double hours = 1.)
   fprintf(ft, "# 1.17 GeV/c, 50k K/spill, 4.2 s, LH2 6.0 cm, DAQ 0.8 x offline 0.5: %.3f reactions per ub per h; yields below for %g h of beam (x DAQ 0.8 x offline 0.5 x acceptance)\n", kRxnPerUbPerHour, hours);
   fprintf(ft, "# events per %g h | acceptance in ()\n", hours);
   const int col[3] = {kBlue + 1, kGreen + 2, kOrange + 7};
-  TCanvas c("c", "", 800, 680); c.SetCanvasSize(800, 680); c.SetMargin(0.13, 0.08, 0.12, 0.08);
+  TCanvas c("c", "", 800, 800); c.SetCanvasSize(800, 800); c.SetMargin(0.13, 0.08, 0.12, 0.08);
   c.Print("yield-estimate.pdf[");
   {
     c.Clear(); c.SetLogx(); c.SetLogy(); c.SetGrid(); c.SetBottomMargin(0.14);
@@ -158,25 +159,29 @@ void yield_estimate(double hours = 1.)
   for (int b = bs->FindBin(1.7001); b <= bs->GetNbinsX(); ++b) bs->SetBinContent(b, comp[1][0]->GetBinContent(b) + comp[1][1]->GetBinContent(b));
   fo.cd(); bs->Write();
   const int b1 = comp[0][0]->FindBin(1.6401), b2 = comp[0][0]->FindBin(1.6999);
-  for (double sg : sigs) {
+  TCanvas *cg[3];
+  for (int q = 0; q < 3; ++q) { cg[q] = new TCanvas(Form("cg%d", q), "", 1000, 1000); cg[q]->SetCanvasSize(1000, 1000); cg[q]->Divide(2, 2, 0.002, 0.002); }
+  auto padset = [&](TCanvas *cv, int i) { TVirtualPad *pd = cv->cd(i + 1); pd->SetGrid(); pd->SetMargin(0.14, 0.04, 0.12, 0.10); return pd; };
+  for (size_t ik = 0; ik < sigs.size(); ++ik) {
+    const double sg = sigs[ik];
     for (int cut = 0; cut < 2; ++cut) {
       TH1D *L = comp[cut][0], *Sz = comp[cut][1];
       TH1D *sig = (TH1D *)comp[cut][2]->Clone(Form("sig_%.0fub_cut%d", sg, cut)); sig->Scale(sg);
       const double Sv = sig->Integral(b1, b2), Bv = L->Integral(b1, b2) + Sz->Integral(b1, b2);
       fprintf(ft, "%s sigma %6.0f ub | signal %9.1f, Sigma0 pi+ pi- %7.1f, Lambda pi+ pi- %7.1f, S/B %7.3f, S/sqrt(B) %7.2f\n", cut ? "Sigma0 window" : "no cut       ", sg,
               Sv, Sz->Integral(b1, b2), L->Integral(b1, b2), Sv / Bv, Sv / std::sqrt(Bv));
-      c.Clear(); c.SetGrid();
+      padset(cg[cut], ik);
       TH1D *t1 = (TH1D *)L->Clone(Form("st1_%.0f_%d", sg, cut)), *t2 = (TH1D *)L->Clone(Form("st2_%.0f_%d", sg, cut)); t2->Add(Sz);
       TH1D *t3 = (TH1D *)t2->Clone(Form("st3_%.0f_%d", sg, cut)); t3->Add(sig);
       t3->SetFillColor(kRed - 9); t3->SetLineColor(kRed + 1); t2->SetFillColor(kGreen - 9); t2->SetLineColor(kGreen + 2); t1->SetFillColor(kBlue - 9); t1->SetLineColor(kBlue + 1);
-      t3->SetMinimum(0); t3->SetMaximum(1.5 * t3->GetMaximum());
+      t3->SetMinimum(0); t3->SetMaximum(2.0 * t3->GetMaximum());
       t3->GetXaxis()->SetTitle("MM(#pi^{-}) [GeV/c^{2}]"); t3->GetYaxis()->SetTitle(Form("Expected events / 10 MeV / %g h", hours));
       t3->Draw("hist"); t2->Draw("hist same"); t1->Draw("hist same"); gPad->RedrawAxis();
-      TLegend l5(0.15, 0.70, 0.80, 0.90); l5.SetBorderSize(0); l5.SetFillStyle(0); l5.SetTextSize(0.027);
-      l5.SetHeader(Form("#sigma = %s, HTOF Mp#geq3, %s, %g h", sname(sg).Data(), cut ? "#Sigma^{0} window" : "no #Sigma^{0} cut", hours));
-      l5.AddEntry(t3, Form("#Sigma(1670)^{+}#rightarrow#Sigma^{0}#pi^{+} (%.0f; S/B %.2f in 1.64-1.70)", sig->Integral(), Sv / Bv), "f");
-      l5.AddEntry(t2, Form("#Sigma^{0}#pi^{+}#pi^{-} non-resonant, 1 mb (%.0f)", Sz->Integral()), "f");
-      l5.AddEntry(t1, Form("#Lambda#pi^{+}#pi^{-}, 3.44 mb (%.0f)", L->Integral()), "f"); l5.Draw(); c.Print("yield-estimate.pdf");
+      TLegend *l5 = new TLegend(0.16, 0.65, 0.80, 0.89); l5->SetBorderSize(0); l5->SetFillStyle(0); l5->SetTextSize(0.042);
+      l5->SetHeader(Form("#sigma = %s, Mp#geq3, %s, %g h", sname(sg).Data(), cut ? "#Sigma^{0} window" : "no cut", hours));
+      l5->AddEntry(t3, Form("#Sigma(1670)^{+} (%.0f; S/B %.2f)", sig->Integral(), Sv / Bv), "f");
+      l5->AddEntry(t2, Form("#Sigma^{0}#pi^{+}#pi^{-} 1 mb (%.0f)", Sz->Integral()), "f");
+      l5->AddEntry(t1, Form("#Lambda#pi^{+}#pi^{-} 3.44 mb (%.0f)", L->Integral()), "f"); l5->Draw();
       fo.cd(); sig->Write();
     }
     // pseudo-data, Sigma0 window
@@ -184,18 +189,19 @@ void yield_estimate(double hours = 1.)
     TH1D *ex = (TH1D *)bs->Clone(Form("expect_%.0fub", sg)); ex->Add(sig);
     TH1D *pd = (TH1D *)ex->Clone(Form("pseudo_%.0fub", sg)); pd->Reset();
     for (int b = 1; b <= pd->GetNbinsX(); ++b) { const double mu = ex->GetBinContent(b); pd->SetBinContent(b, rnd.Poisson(mu)); pd->SetBinError(b, std::sqrt(std::max(1., mu))); }
-    c.Clear(); c.SetGrid();
-    pd->SetMarkerStyle(20); pd->SetMarkerSize(0.8); pd->SetLineColor(kBlack); pd->SetMinimum(0); pd->SetMaximum(1.5 * std::max(pd->GetMaximum(), ex->GetMaximum()));
+    padset(cg[2], ik);
+    pd->SetMarkerStyle(20); pd->SetMarkerSize(0.8); pd->SetLineColor(kBlack); pd->SetMinimum(0); pd->SetMaximum(1.9 * std::max(pd->GetMaximum(), ex->GetMaximum()));
     pd->GetXaxis()->SetTitle("MM(#pi^{-}) [GeV/c^{2}]"); pd->GetYaxis()->SetTitle(Form("Events / 10 MeV / %g h", hours));
     TH1D *eb = (TH1D *)bs->Clone(Form("eb_%.0fub", sg));
     eb->SetLineColor(kGreen + 2); eb->SetLineStyle(2); eb->SetLineWidth(2); ex->SetLineColor(kRed + 1); ex->SetLineWidth(2);
     pd->Draw("E1"); eb->Draw("hist same"); ex->Draw("hist same");
-    TLegend l6(0.15, 0.72, 0.80, 0.90); l6.SetBorderSize(0); l6.SetFillStyle(0); l6.SetTextSize(0.027);
-    l6.SetHeader(Form("pseudo-data %g h, #sigma = %s, HTOF Mp#geq3, #Sigma^{0} window", hours, sname(sg).Data()));
-    l6.AddEntry(pd, "Poisson pseudo-data", "lep"); l6.AddEntry(ex, "expected total", "l"); l6.AddEntry(eb, "expected background", "l");
-    l6.Draw(); c.Print("yield-estimate.pdf");
+    TLegend *l6 = new TLegend(0.16, 0.67, 0.80, 0.89); l6->SetBorderSize(0); l6->SetFillStyle(0); l6->SetTextSize(0.042);
+    l6->SetHeader(Form("#sigma = %s, Mp#geq3, #Sigma^{0} window, %g h", sname(sg).Data(), hours));
+    l6->AddEntry(pd, "pseudo-data", "lep"); l6->AddEntry(ex, "expected total", "l"); l6->AddEntry(eb, "expected background", "l");
+    l6->Draw();
     fo.cd(); pd->Write(); ex->Write();
   }
+  for (int q = 0; q < 3; ++q) cg[q]->Print("yield-estimate.pdf");
   // Sigma pi pi (7219), HTOF Mp >= 3: MM(pi-) for both pi- pairings (the production pi- is not known in data), each with the
   // Lambda(1405) window MM(pi- pi+) 1.33-1.48. Signal: production pairing (Sigma(1670)+ peak, BW width added) and the other pairing.
   // Backgrounds 7220 (Sigma+ pi- pi+ pi-), 7221 (Lambda(1405) pi+ pi-), 7222 (Sigma(1385)0 pi+ pi-), both pairings, 100 ub each
@@ -230,7 +236,9 @@ void yield_estimate(double hours = 1.)
     fprintf(ft, "7219 production pi- %.3f | %.3f ; other pi- %.3f | %.3f\n", hr->Integral(), hr->Integral(c1, c2), hw->Integral(), hw->Integral(c1, c2));
     for (int k = 0; k < 3; ++k) fprintf(ft, "%d (both pairings) %.3f | %.3f\n", bkgs[k], hb[k]->Integral(), hb[k]->Integral(c1, c2));
     double B = 0; for (int k = 0; k < 3; ++k) B += sbkg * hb[k]->Integral(c1, c2);
-    for (double sg : sigs) {
+    TCanvas *cpp = new TCanvas("cpp", "", 1000, 1000); cpp->SetCanvasSize(1000, 1000); cpp->Divide(2, 2, 0.002, 0.002);
+    for (size_t ik = 0; ik < sigs.size(); ++ik) {
+      const double sg = sigs[ik];
       const double Sv = sg * (hr->Integral(c1, c2) + hw->Integral(c1, c2));
       fprintf(ft, "sigma %6.0f ub, backgrounds %.0f ub each: signal %8.1f, background %7.1f, S/B %7.3f, S/sqrt(B) %7.2f\n", sg, sbkg, Sv, B, Sv / B, Sv / std::sqrt(B));
       const char *bl[3] = {"#Sigma^{+}#pi^{-}#pi^{+}#pi^{-}", "#Lambda(1405)#pi^{+}#pi^{-}", "#Sigma(1385)^{0}#pi^{+}#pi^{-}"};
@@ -240,18 +248,19 @@ void yield_estimate(double hours = 1.)
       for (int k = 0; k < 3; ++k) { acc->Add(hb[k], sbkg); TH1D *t = (TH1D *)acc->Clone(Form("s7219_b%d_%.0f", k, sg)); t->SetFillColor(bc[k]); t->SetLineColor(blc[k]); st.push_back(t); }
       acc->Add(hw, sg); TH1D *tw = (TH1D *)acc->Clone(Form("s7219_w_%.0f", sg)); tw->SetFillColor(kGray); tw->SetLineColor(kGray + 2);
       acc->Add(hr, sg); TH1D *tr = (TH1D *)acc->Clone(Form("s7219_r_%.0f", sg)); tr->SetFillColor(kRed - 9); tr->SetLineColor(kRed + 1);
-      c.Clear(); c.SetGrid();
-      tr->SetMinimum(0); tr->SetMaximum(1.55 * tr->GetMaximum());
-      tr->GetXaxis()->SetTitle("MM(#pi^{-}) [GeV/c^{2}], both #pi^{-} pairings"); tr->GetYaxis()->SetTitle(Form("Expected entries / 10 MeV / %g h", hours));
+      { TVirtualPad *pd = cpp->cd(ik + 1); pd->SetGrid(); pd->SetMargin(0.14, 0.04, 0.12, 0.10); }
+      tr->SetMinimum(0); tr->SetMaximum(2.2 * tr->GetMaximum());
+      tr->GetXaxis()->SetTitle("MM(#pi^{-}) [GeV/c^{2}]"); tr->GetYaxis()->SetTitle(Form("Expected entries / 10 MeV / %g h", hours));
       tr->Draw("hist"); tw->Draw("hist same"); for (int k = 2; k >= 0; --k) st[k]->Draw("hist same"); gPad->RedrawAxis();
-      TLegend l7(0.15, 0.66, 0.88, 0.90); l7.SetBorderSize(0); l7.SetFillStyle(0); l7.SetTextSize(0.026);
-      l7.SetHeader(Form("#Sigma#pi#pi, #sigma = %s, HTOF Mp#geq3, #Lambda(1405) window, %g h", sname(sg).Data(), hours));
-      l7.AddEntry(tr, Form("#Sigma(1670)^{+}, production #pi^{-} (%.0f)", sg * hr->Integral()), "f");
-      l7.AddEntry(tw, Form("#Sigma(1670)^{+}, other #pi^{-} (%.0f)", sg * hw->Integral()), "f");
-      for (int k = 0; k < 3; ++k) l7.AddEntry(st[k], Form("%s, %.0f #mub (%.0f)", bl[k], sbkg, sbkg * hb[k]->Integral()), "f");
-      l7.Draw(); c.Print("yield-estimate.pdf");
+      TLegend *l7 = new TLegend(0.16, 0.55, 0.80, 0.89); l7->SetBorderSize(0); l7->SetFillStyle(0); l7->SetTextSize(0.040);
+      l7->SetHeader(Form("#Sigma#pi#pi, #sigma = %s, Mp#geq3, #Lambda(1405) win., %g h", sname(sg).Data(), hours));
+      l7->AddEntry(tr, Form("#Sigma(1670)^{+}, prod. #pi^{-} (%.0f)", sg * hr->Integral()), "f");
+      l7->AddEntry(tw, Form("#Sigma(1670)^{+}, other #pi^{-} (%.0f)", sg * hw->Integral()), "f");
+      for (int k = 0; k < 3; ++k) l7->AddEntry(st[k], Form("%s %.0f #mub (%.0f)", bl[k], sbkg, sbkg * hb[k]->Integral()), "f");
+      l7->Draw();
       fo.cd(); tr->Write();
     }
+    cpp->Print("yield-estimate.pdf");
     fo.cd(); hr->Write(); hw->Write();
   }
   c.Print("yield-estimate.pdf]");
